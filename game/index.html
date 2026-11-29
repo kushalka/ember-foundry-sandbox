@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ember Foundry — an original physics sandbox</title>
+<style>
+  :root { --ink:#f4e7cf; --dim:#9a8f84; --gold:#ffb347; --ember:#ff6a3d; --panel:rgba(14,13,22,.88); }
+  html,body { margin:0; height:100%; overflow:hidden; background:#08070e; color:var(--ink); font:14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  #stage { position:fixed; inset:0; }
+  #view { width:100%; height:100%; display:block; }
+  #tools { position:fixed; left:22px; top:96px; width:174px; padding:14px; background:var(--panel);
+           border:1px solid rgba(255,179,71,.3); border-radius:12px; box-shadow:0 12px 40px #000a; }
+  #tools h2 { margin:0 0 4px; font-size:13px; letter-spacing:.18em; color:var(--gold); }
+  #tools p { margin:0 0 12px; font-size:11px; color:var(--dim); }
+  .tool { display:flex; align-items:center; gap:9px; width:100%; margin:5px 0; padding:8px 9px;
+          border:1px solid #ffffff22; border-radius:8px; background:#1b1826; color:var(--ink);
+          font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+  .tool:hover { border-color:var(--gold); }
+  .tool.active { background:#402518; border-color:var(--ember); box-shadow:inset 0 0 12px #ff6a3d44; }
+  .tool b { color:var(--gold); font-weight:400; }
+  #readout { margin-top:12px; padding-top:10px; border-top:1px solid #ffffff1c; font-size:11px; color:var(--dim); }
+  #readout strong { color:var(--ink); font-weight:400; }
+  #title { position:fixed; left:22px; top:20px; letter-spacing:.34em; font-size:15px; color:var(--gold); }
+  #title small { display:block; margin-top:3px; letter-spacing:.12em; font-size:10px; color:var(--dim); }
+  #hud { position:fixed; right:22px; top:20px; text-align:right; font-size:11px; color:var(--dim); }
+  #hud strong { display:block; font-size:13px; color:var(--ink); font-weight:400; letter-spacing:.1em; }
+  #banner { position:fixed; left:50%; top:56px; transform:translateX(-50%); padding:8px 20px;
+            border:1px solid #ffb34766; border-radius:999px; background:#120e18e8; color:var(--gold);
+            font-size:12px; letter-spacing:.12em; white-space:nowrap; }
+  #banner.good { border-color:#7ce0a0aa; color:#9ff0bb; }
+  #banner.hot { border-color:#ff6a3daa; color:#ff9270; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="view" width="1280" height="720" aria-label="Ember Foundry: place ingots, swing the hammer and blast the forge"></canvas></div>
+<div id="title">EMBER FOUNDRY<small>A SMALL PHYSICS SANDBOX</small></div>
+<div id="hud"><strong id="mode">BUILD MODE</strong><span id="stats">0 parts · 0 moving</span></div>
+<div id="tools">
+  <h2>WORKBENCH</h2>
+  <p>Click the forge to place. Keys 1–3.</p>
+  <button class="tool active" data-tool="ingot"><b>1</b> Place ingot</button>
+  <button class="tool" data-tool="hammer"><b>2</b> Swing hammer</button>
+  <button class="tool" data-tool="blast"><b>3</b> Ember blast</button>
+  <button class="tool" data-tool="reset"><b>R</b> Clear forge</button>
+  <div id="readout">Selected: <strong id="selected">ingot</strong><br>Hammer: <strong id="hammerState">cocked</strong></div>
+</div>
+<div id="banner" class="good">FORGE READY — BUILD YOUR CONSTRUCTION</div>
+<script>
+"use strict";
+
+// Ember Foundry: a self-contained canvas physics sandbox. No libraries, no network.
+const cv = document.getElementById('view');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const DT = 1 / 60, GRAVITY = 860;
+const ramps = [
+  { x1: 300, y1: 470, x2: 560, y2: 560, label: 'RAMP A' },
+  { x1: 700, y1: 560, x2: 1050, y2: 470, label: 'RAMP B' },
+  { x1: 430, y1: 646, x2: 850, y2: 646, label: 'ANVIL' },
+];
+let world, shotName, tick, targetTick, sparks, ghost, tool = 'ingot';
+function makeHammer() { return { theta: -1.05, omega: 0, released: false, px: 860, py: 150, len: 230 }; }
+let hammer = makeHammer();
+
+function makeWorld() {
+  return { bodies: [], nextId: 1, rings: [] };
+}
+
+function addBody(x, y, r, kind, vx = 0, vy = 0) {
+  const hue = kind === 'weight' ? '#ff7650' : kind === 'glass' ? '#8fd8e8' : '#ffb347';
+  const b = { id: world.nextId++, x, y, r, vx, vy, kind, hue, spin: 0, angle: 0, trail: [] };
+  world.bodies.push(b);
+  return b;
+}
+
+function loadShot(name) {
+  world = makeWorld();
+  sparks = [];
+  tick = 0;
+  hammer = makeHammer();
+  shotName = name;
+  targetTick = 28;
+  const banner = document.getElementById('banner');
+  const mode = document.getElementById('mode');
+  banner.className = '';
+  if (name === 'collapse') {
+    targetTick = 58;
+    for (let i = 0; i < 5; i++) addBody(612 + (i % 2) * 52, 620 - i * 54, 25 - i * 1.5, 'ingot', (i - 2) * 22, i * 12);
+    addBody(690, 360, 36, 'weight', 210, -60);
+    addBody(520, 470, 19, 'glass', -140, -180);
+    hammer = { theta: -0.43, omega: 0, released: false, px: 840, py: 180, len: 462 };
+    banner.textContent = 'IMPACT — TOWER IN MOTION';
+    banner.className = 'hot';
+    mode.textContent = 'SIMULATION';
+  } else if (name === 'result') {
+    targetTick = 20;
+    const pile = [[565,620,26],[620,620,26],[676,620,26],[592,573,24],[648,573,24],[620,528,23],[580,486,20],[664,486,20]];
+    for (const p of pile) addBody(p[0], p[1], p[2], 'ingot');
+    banner.textContent = 'CONSTRUCTION STABLE — 8 PARTS · 0 MOVING';
+    banner.className = 'good';
+    mode.textContent = 'RESULT';
+  } else {
+    for (let i = 0; i < 4; i++) addBody(310 + i * 66, 465 + i * 17, 21, 'ingot');
+    addBody(760, 516, 22, 'ingot');
+    addBody(910, 471, 28, 'weight');
+    ghost = { x: 640, y: 360, r: 21 };
+    banner.textContent = 'BUILD MODE — PLACE PARTS ON THE RAMPS';
+    banner.className = 'good';
+    mode.textContent = 'BUILD MODE';
+  }
+  // Advance the staged scene to its chosen instant before the first paint, so a screenshot is deterministic.
+  for (let i = 0; i < targetTick; i++) stepPhysics();
+  tick = targetTick;
+  if (name === 'collapse') {
+    spawnSparks(648, 600, 22, '#ff9a5a');
+    world.rings.push({ x: 648, y: 600, r: 12, life: 0.8 });
+    banner.textContent = 'IMPACT — ' + world.bodies.filter(b => Math.abs(b.vx) + Math.abs(b.vy) > 25).length + ' PARTS IN MOTION';
+  }
+  if (name === 'result') {
+    banner.textContent = 'CONSTRUCTION STABLE — 8 PARTS · ' + world.bodies.filter(b => Math.abs(b.vx) + Math.abs(b.vy) > 25).length + ' MOVING';
+  }
+  updateHud();
+}
+
+function closestOnRamp(b, ramp) {
+  const dx = ramp.x2 - ramp.x1, dy = ramp.y2 - ramp.y1;
+  const t = Math.max(0, Math.min(1, ((b.x - ramp.x1) * dx + (b.y - ramp.y1) * dy) / (dx * dx + dy * dy)));
+  const px = ramp.x1 + t * dx, py = ramp.y1 + t * dy;
+  let nx = b.x - px, ny = b.y - py;
+  const d = Math.hypot(nx, ny) || 1;
+  nx /= d; ny /= d;
+  return { px, py, nx, ny, d };
+}
+
+function spawnSparks(x, y, n, hue) {
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + tick * 0.13;
+    const speed = 90 + (i % 4) * 55;
+    sparks.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed - 40, life: 0.55, hue });
+  }
+  world.rings.push({ x, y, r: 8, life: 0.4 });
+}
+
+function stepPhysics() {
+  if (hammer.released) {
+    hammer.omega += Math.cos(hammer.theta) * GRAVITY / hammer.len * DT;
+    hammer.omega *= 0.996;
+    hammer.theta += hammer.omega * DT;
+  }
+  const hx = hammer.px + Math.sin(hammer.theta) * hammer.len;
+  const hy = hammer.py + Math.cos(hammer.theta) * hammer.len;
+  for (const b of world.bodies) {
+    b.vy += GRAVITY * DT;
+    b.vx *= 0.997; b.vy *= 0.997;
+    b.x += b.vx * DT; b.y += b.vy * DT;
+    b.angle += b.spin * DT;
+    b.trail.push([b.x, b.y]);
+    if (b.trail.length > 7) b.trail.shift();
+    if (b.y + b.r > 660) { b.y = 660 - b.r; b.vy *= -0.32; b.vx *= 0.9; }
+    for (const ramp of ramps) {
+      const c = closestOnRamp(b, ramp);
+      const depth = b.r + 7 - c.d;
+      if (depth > 0 && depth < b.r * 1.6) {
+        b.x += c.nx * depth; b.y += c.ny * depth;
+        const vn = b.vx * c.nx + b.vy * c.ny;
+        if (vn < 0) {
+          b.vx -= 1.32 * vn * c.nx; b.vy -= 1.32 * vn * c.ny;
+          b.vx *= 0.98; b.spin += vn * 0.004;
+          if (Math.abs(vn) > 150) spawnSparks(c.px, c.py, 3, '#ffe6a0');
+        }
+      }
+    }
+    if (hammer.released) {
+      const dx = b.x - hx, dy = b.y - hy, d = Math.hypot(dx, dy);
+      if (d < b.r + 34) {
+        const push = 220 + Math.abs(hammer.omega) * 110;
+        b.vx += (dx / (d || 1)) * push; b.vy += (dy / (d || 1)) * push * 0.6;
+        spawnSparks(hx, hy, 6, '#ff8a4a');
+      }
+    }
+  }
+  for (let i = 0; i < world.bodies.length; i++) {
+    for (let j = i + 1; j < world.bodies.length; j++) {
+      const a = world.bodies[i], b = world.bodies[j];
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      const overlap = a.r + b.r - d;
+      if (overlap > 0 && overlap < 40) {
+        const nx = dx / d, ny = dy / d, share = overlap / 2;
+        a.x -= nx * share; a.y -= ny * share;
+        b.x += nx * share; b.y += ny * share;
+        const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rel < 0) {
+          a.vx += rel * nx * 0.42; a.vy += rel * ny * 0.42;
+          b.vx -= rel * nx * 0.42; b.vy -= rel * ny * 0.42;
+        }
+      }
+    }
+  }
+  for (const s of sparks) { s.vy += GRAVITY * 0.4 * DT; s.x += s.vx * DT; s.y += s.vy * DT; s.life -= DT; }
+  sparks = sparks.filter(s => s.life > 0);
+  for (const r of world.rings) { r.r += 170 * DT; r.life -= DT; }
+  world.rings = world.rings.filter(r => r.life > 0);
+}
+
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a0a14'); g.addColorStop(0.7, '#17101c'); g.addColorStop(1, '#2a1520');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#ffffff0a'; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  const glow = ctx.createRadialGradient(640, 680, 10, 640, 680, 420);
+  glow.addColorStop(0, '#ff6a3d55'); glow.addColorStop(1, '#ff6a3d00');
+  ctx.fillStyle = glow; ctx.fillRect(0, 300, W, 420);
+}
+
+function drawRamps() {
+  for (const r of ramps) {
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#0a0810'; ctx.lineWidth = 26;
+    ctx.beginPath(); ctx.moveTo(r.x1, r.y1 + 5); ctx.lineTo(r.x2, r.y2 + 5); ctx.stroke();
+    ctx.strokeStyle = '#ffb34733'; ctx.lineWidth = 20;
+    ctx.beginPath(); ctx.moveTo(r.x1, r.y1); ctx.lineTo(r.x2, r.y2); ctx.stroke();
+    ctx.strokeStyle = '#e6c48e'; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.moveTo(r.x1, r.y1); ctx.lineTo(r.x2, r.y2); ctx.stroke();
+    ctx.fillStyle = '#4b3a28';
+    for (const t of [0.12, 0.5, 0.88]) {
+      const x = r.x1 + (r.x2 - r.x1) * t, y = r.y1 + (r.y2 - r.y1) * t;
+      ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#d9c8aa'; ctx.font = '12px ui-monospace,monospace';
+    ctx.fillText(r.label, r.x1 + 10, r.y1 - 14);
+  }
+}
+
+function drawHammer() {
+  const px = hammer.px, py = hammer.py;
+  const hx = px + Math.sin(hammer.theta) * hammer.len, hy = py + Math.cos(hammer.theta) * hammer.len;
+  ctx.strokeStyle = '#8b7f72'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(hx, hy); ctx.stroke();
+  ctx.fillStyle = '#ffb347'; ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.fill();
+  const g = ctx.createRadialGradient(hx - 8, hy - 10, 2, hx, hy, 34);
+  g.addColorStop(0, '#ffd9a0'); g.addColorStop(0.5, '#ff7650'); g.addColorStop(1, '#5d1c18');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(hx, hy, 34, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#ffcf8a'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#fff3d0'; ctx.font = '11px ui-monospace,monospace';
+  ctx.fillText('PIVOT', px + 12, py - 10);
+  ctx.fillStyle = '#ffd9a0';
+  ctx.fillText('HAMMER', hx + 34, hy - 26);
+}
+
+function drawBodies() {
+  for (const b of world.bodies) {
+    ctx.fillStyle = '#00000055';
+    ctx.beginPath(); ctx.ellipse(b.x + 5, b.y + b.r * 0.9, b.r * 0.85, b.r * 0.28, 0, 0, 7); ctx.fill();
+    for (let i = 0; i < b.trail.length - 1; i++) {
+      const p = b.trail[i], q = b.trail[i + 1];
+      ctx.strokeStyle = b.kind === 'weight' ? '#ff765022' : '#ffb3471c';
+      ctx.lineWidth = b.r * 0.7 * (i / b.trail.length);
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+    }
+    const g = ctx.createRadialGradient(b.x - b.r * 0.35, b.y - b.r * 0.4, 2, b.x, b.y, b.r);
+    g.addColorStop(0, '#fff0c8'); g.addColorStop(0.35, b.hue); g.addColorStop(1, '#4a2418');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#ffe0a4aa'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.angle);
+    ctx.strokeStyle = '#2a150f88'; ctx.beginPath(); ctx.moveTo(-b.r * 0.6, 0); ctx.lineTo(b.r * 0.6, 0); ctx.stroke();
+    ctx.restore();
+  }
+  if (ghost && shotName === 'build') {
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = '#ffb347aa'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(ghost.x, ghost.y, ghost.r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#9a8f84'; ctx.font = '11px ui-monospace,monospace';
+    ctx.fillText('DROP HERE', ghost.x - 28, ghost.y - 32);
+  }
+}
+
+function drawEffects() {
+  for (const r of world.rings) {
+    ctx.strokeStyle = `rgba(255,140,70,${r.life})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 7); ctx.stroke();
+  }
+  for (const s of sparks) {
+    ctx.strokeStyle = s.hue; ctx.globalAlpha = Math.min(1, s.life * 2); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 0.03, s.y - s.vy * 0.03); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function updateHud() {
+  const moving = world.bodies.filter(b => Math.abs(b.vx) + Math.abs(b.vy) > 25).length;
+  document.getElementById('stats').textContent = `${world.bodies.length} parts · ${moving} moving · tick ${tick}`;
+  document.getElementById('hammerState').textContent = hammer.released ? 'released' : 'cocked';
+  document.getElementById('selected').textContent = tool;
+}
+
+function frame() {
+  if (tick < targetTick) { stepPhysics(); tick++; }
+  drawBackground(); drawRamps(); drawHammer(); drawBodies(); drawEffects();
+  if (tick % 6 === 0) updateHud();
+  requestAnimationFrame(frame);
+}
+
+function useTool(name) {
+  tool = name;
+  document.querySelectorAll('.tool').forEach(el => el.classList.toggle('active', el.dataset.tool === name));
+  if (name === 'hammer') { hammer.released = true; hammer.omega = Math.max(hammer.omega, 2.4); document.getElementById('mode').textContent = 'SIMULATION'; }
+  if (name === 'blast') {
+    const bx = 640, by = 540;
+    for (const b of world.bodies) {
+      const dx = b.x - bx, dy = b.y - by, d = Math.hypot(dx, dy) || 1;
+      if (d < 320) { b.vx += dx / d * (300 - d * 0.6); b.vy += dy / d * (260 - d * 0.5); }
+    }
+    spawnSparks(bx, by, 20, '#ff9a5a');
+    document.getElementById('mode').textContent = 'BLAST';
+  }
+  if (name === 'reset') { loadShot('build'); return; }
+  updateHud();
+}
+
+document.querySelectorAll('.tool').forEach(el => el.addEventListener('click', () => useTool(el.dataset.tool)));
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect();
+  ghost = { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height, r: 21 };
+});
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  addBody(x, y, 21, 'ingot');
+  spawnSparks(x, y, 4, '#ffcf8a');
+  updateHud();
+});
+window.addEventListener('keydown', e => {
+  if (e.key === '1') useTool('ingot');
+  if (e.key === '2') useTool('hammer');
+  if (e.key === '3') useTool('blast');
+  if (e.key.toLowerCase() === 'r') useTool('reset');
+});
+
+const requestedShot = new URLSearchParams(location.search).get('shot');
+loadShot(['build', 'collapse', 'result'].includes(requestedShot) ? requestedShot : 'build');
+frame();
+</script>
+</body>
+</html>
