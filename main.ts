@@ -9,7 +9,7 @@
 // in screenshots/ (the first by name is the cover) and run it.
 //
 // Ember Foundry's hand-in: game/ is the shipped sandbox, screenshots/ are its real browser renders.
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Serve game/ with any static file server and open index.html in a desktop browser.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -22,6 +22,13 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// Ember Foundry declares what it handed in; this helper is written for this entry, not taken from the kit.
+function handInSummary(dir: string): string {
+  const gameFiles = readdirSync(join(dir, 'game'), { recursive: true }).length;
+  const renders = readdirSync(join(dir, 'screenshots')).filter((name: string) => /\.(png|jpe?g)$/i.test(name)).length;
+  return `Ember Foundry hand-in: ${gameFiles} game files, ${renders} renders`;
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -51,6 +58,7 @@ try {
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
 }
+console.log(handInSummary(out));
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
 

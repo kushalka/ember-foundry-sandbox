@@ -59,7 +59,7 @@ const ramps = [
   { x1: 700, y1: 560, x2: 1050, y2: 470, label: 'RAMP B' },
   { x1: 430, y1: 646, x2: 850, y2: 646, label: 'ANVIL' },
 ];
-let world, shotName, tick, targetTick, sparks, ghost, tool = 'ingot';
+let world, shotName, tick, targetTick, sparks, ghost, tool = 'ingot', frozen = false;
 function makeHammer() { return { theta: -1.05, omega: 0, released: false, px: 860, py: 150, len: 230 }; }
 let hammer = makeHammer();
 
@@ -80,6 +80,7 @@ function loadShot(name) {
   tick = 0;
   hammer = makeHammer();
   shotName = name;
+  frozen = true;
   targetTick = 28;
   const banner = document.getElementById('banner');
   const mode = document.getElementById('mode');
@@ -296,13 +297,21 @@ function updateHud() {
 }
 
 function frame() {
-  if (tick < targetTick) { stepPhysics(); tick++; }
+  if (!frozen) { stepPhysics(); tick++; }
   drawBackground(); drawRamps(); drawHammer(); drawBodies(); drawEffects();
   if (tick % 6 === 0) updateHud();
   requestAnimationFrame(frame);
 }
 
 function useTool(name) {
+  if (name === 'reset') {
+    loadShot('build');
+    tool = 'ingot';
+    document.querySelectorAll('.tool').forEach(el => el.classList.toggle('active', el.dataset.tool === 'ingot'));
+    updateHud();
+    return;
+  }
+  frozen = false;
   tool = name;
   document.querySelectorAll('.tool').forEach(el => el.classList.toggle('active', el.dataset.tool === name));
   if (name === 'hammer') { hammer.released = true; hammer.omega = Math.max(hammer.omega, 2.4); document.getElementById('mode').textContent = 'SIMULATION'; }
@@ -315,7 +324,6 @@ function useTool(name) {
     spawnSparks(bx, by, 20, '#ff9a5a');
     document.getElementById('mode').textContent = 'BLAST';
   }
-  if (name === 'reset') { loadShot('build'); return; }
   updateHud();
 }
 
@@ -325,6 +333,7 @@ cv.addEventListener('pointermove', e => {
   ghost = { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height, r: 21 };
 });
 cv.addEventListener('pointerdown', e => {
+  frozen = false;
   const r = cv.getBoundingClientRect();
   const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
   addBody(x, y, 21, 'ingot');
